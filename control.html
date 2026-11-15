@@ -1,0 +1,33 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kontrol | Arthessmd</title><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body><div class="wrap"><header class="hero"><img class="logo" src="logo.png" alt="Arthessmd"><h1 id="t">Kontrol</h1><p class="mut" id="d"></p>
+<div class="row" style="justify-content:center"><a class="btn" href="index.html">Semua bracket</a><a class="btn" id="pv" target="_blank">Lihat halaman pemain</a><a class="btn" id="st">Pengaturan dan tambah tim</a></div></header>
+<div class="panel"><b>Link untuk dibagikan ke pemain</b><br><br><input id="lk" readonly onclick="this.select()"><div class="row"><button class="on" id="cp" onclick="copyLink()">Salin link pemain</button></div></div>
+<div class="panel"><div class="row" style="margin-top:0"><button id="m1" onclick="setMode('swap')">Tukar posisi</button><button id="m2" onclick="setMode('win')">Pilih pemenang</button><button onclick="shuf()">Acak posisi</button><button onclick="resetWin()">Reset hasil</button></div><p class="mut" id="hint" style="margin-bottom:0"></p></div>
+<div id="tree"></div><h2>Daftar tim</h2><div id="bk"></div></div>
+<script src="config.js"></script>
+<script>
+const id=new URLSearchParams(location.search).get('e');let ev,G=[],T=[],L,mode='swap',sel=null,cur='all';
+if(!id)location.href='setup.html';
+$('#st').href='setup.html?e='+id;const link=new URL('bracket.html?e='+id,location.href).href;$('#pv').href=link;$('#lk').value=link;
+async function refresh(){ev=(await db.from('events').select('*').eq('id',id).single()).data;({G,T}=await loadAll(id));
+ const b=JSON.stringify(ev.bracket||{});L=layout(ev,G,T);clean(L);if(JSON.stringify(L)!=b)save();draw()}
+const save=()=>db.from('events').update({bracket:L}).eq('id',id);
+function draw(){$('#t').textContent=ev.title;$('#d').textContent=ev.description;
+ $('#m1').className=mode=='swap'?'on':'';$('#m2').className=mode=='win'?'on':'';
+ $('#hint').textContent=mode=='swap'?'Klik satu slot, lalu klik slot lain untuk menukar posisi tim.':'Klik nama tim di pertandingan untuk menandainya menang. Klik lagi untuk membatalkan.';
+ $('#tree').innerHTML=bracketTree(L,G,T,{admin:true,mode,sel,cur});$('#bk').innerHTML=teamList(G,T,{admin:true})}
+function setMode(m){mode=m;sel=null;draw()}
+function tapSlot(g,k){if(!sel||sel.g!=g){sel={g,k}}else if(sel.k==k){sel=null}else{const a=L.g[g];[a[sel.k],a[k]]=[a[k],a[sel.k]];sel=null;clean(L);save()}draw()}
+function tapWin(g,r,i,t){const k=g+':'+r+':'+i;L.win[k]==t?delete L.win[k]:L.win[k]=t;clean(L);save();draw()}
+function tapFinal(t){L.final=L.final==t?null:t;save();draw()}
+function shuf(){if(!confirm('Acak posisi semua tim dan hapus hasil pertandingan?'))return;
+ for(const g in L.g){const a=L.g[g];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}}
+ L.win={};L.final=null;save();draw()}
+function resetWin(){if(!confirm('Hapus semua hasil pertandingan?'))return;L.win={};L.final=null;save();draw()}
+async function mv(i,g){await db.from('teams').update({group_id:g||null}).eq('id',i);refresh()}
+async function delTeam(i){if(confirm('Hapus tim ini?')){await db.from('teams').delete().eq('id',i);refresh()}}
+function copyLink(){navigator.clipboard.writeText(link);$('#cp').textContent='Link tersalin'}
+refresh();
+</script></body></html>

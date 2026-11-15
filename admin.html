@@ -1,0 +1,71 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin | Arthessmd</title><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body><div class="wrap"><img class="logo" src="logo.png" alt="Arthessmd">
+<form id="login" hidden><h1>Masuk admin</h1><div class="cols"><input id="em" type="email" placeholder="Email" required><input id="pw" type="password" placeholder="Password" required></div><div class="row"><button class="on">Masuk</button></div></form>
+<div id="app" hidden>
+<h1>Atur bracket</h1>
+<select id="evs" onchange="load(this.value)"></select>
+<h2>1. Judul, deskripsi, jumlah grup</h2>
+<input id="t" placeholder="Judul bracket"><br><br><input id="d" placeholder="Deskripsi singkat"><br><br>
+<select id="n"><option value="1">1 grup</option><option value="2">2 grup</option><option value="3">3 grup</option></select>
+<div class="row"><button class="on" onclick="saveEv()">Simpan</button><button id="cp" onclick="copyLink()" hidden>Salin link pemain</button></div>
+<div id="more" hidden>
+<h2>2. Impor tim (tempel format pendaftaran)</h2>
+<select id="tg"></select><br><br><textarea id="raw" placeholder="Nama Tim : ...&#10;Nama Leader : ...&#10;++++++++"></textarea>
+<div class="row"><button class="on" onclick="imp()">Impor semua tim</button></div>
+<h2>3. Daftar tim</h2><div style="overflow-x:auto"><table id="tt"></table></div>
+<h2>4. Babak pertemuan antar grup</h2><div id="rl"></div>
+<input id="rt" placeholder="Nama babak, mis. Babak 1"><div class="tabs" id="rg"></div>
+<button class="on" onclick="addR()">Tambah babak</button>
+</div></div></div>
+<script src="config.js"></script>
+<script>
+let ev=null,G=[],T=[],R=[];const L='ABC';
+(async()=>{const {data:{session}}=await db.auth.getSession();session?show():$('#login').hidden=false})();
+$('#login').onsubmit=async e=>{e.preventDefault();const {error}=await db.auth.signInWithPassword({email:$('#em').value,password:$('#pw').value});error?alert(error.message):show()};
+async function show(){$('#login').hidden=true;$('#app').hidden=false;events()}
+async function events(sel){const {data}=await db.from('events').select('*').order('created_at',{ascending:false});
+ $('#evs').innerHTML='<option value="">+ Event baru</option>'+data.map(e=>`<option value="${e.id}">${esc(e.title)}</option>`).join('');
+ const id=sel||data[0]?.id||'';$('#evs').value=id;load(id)}
+async function load(id){
+ if(!id){ev=null;G=[];T=[];R=[]}else{
+  ev=(await db.from('events').select('*').eq('id',id).single()).data;
+  const r=await Promise.all(['groups','teams','rounds'].map(n=>db.from(n).select('*').eq('event_id',id).order(n=='groups'?'position':n=='rounds'?'round_no':'created_at')));
+  [G,T,R]=r.map(x=>x.data)}
+ draw()}
+function draw(){
+ $('#t').value=ev?.title||'';$('#d').value=ev?.description||'';$('#n').value=ev?.groups_count||2;
+ $('#more').hidden=$('#cp').hidden=!ev;
+ const go=G.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('');
+ $('#tg').innerHTML=go;
+ $('#tt').innerHTML='<tr><th>Tim</th><th>Leader</th><th>WA</th><th>Grup</th><th></th></tr>'+T.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(t.leader)}</td><td>${esc(t.whatsapp)}</td>
+  <td><select onchange="mv('${t.id}',this.value)"><option value="">-</option>${G.map(g=>`<option value="${g.id}" ${g.id==t.group_id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></td>
+  <td><button onclick="del('teams','${t.id}')">Hapus</button></td></tr>`).join('');
+ $('#rl').innerHTML=R.map(r=>`<div class="round"><b>${esc(r.title)}</b>: ${r.group_ids.map(i=>esc(G.find(g=>g.id==i)?.name)).join(' vs ')} <button onclick="del('rounds','${r.id}')">Hapus</button></div>`).join('');
+ $('#rg').innerHTML=G.map(g=>`<label class="chip"><input type="checkbox" class="rg" value="${g.id}" style="width:auto"> ${esc(g.name)}</label>`).join('')}
+async function saveEv(){
+ const n=+$('#n').value,row={title:$('#t').value.trim()||'Bracket',description:$('#d').value,groups_count:n};let id=ev?.id;
+ if(id)await db.from('events').update(row).eq('id',id);else id=(await db.from('events').insert(row).select().single()).data.id;
+ const {data:gs}=await db.from('groups').select('*').eq('event_id',id).order('position');
+ for(let i=gs.length;i<n;i++)await db.from('groups').insert({event_id:id,name:'Grup '+L[i],position:i});
+ for(const g of gs.slice(n))await db.from('groups').delete().eq('id',g.id);
+ events(id)}
+function parse(txt){return txt.split(/\+{5,}/).map(b=>{const o={players:[],subs:[]};
+ b.split('\n').forEach(l=>{const m=l.match(/^\s*([^:]+?)\s*:\s*(.*?)\s*$/);if(!m)return;const k=m[1].toLowerCase(),v=m[2];
+  if(k=='nama tim')o.name=v;else if(k=='nama leader')o.leader=v;else if(k.includes('whatsapp'))o.phone=v;else if(k.includes('id game'))o.gid=v;
+  else if(k.startsWith('nickname')){if(v)o.players.push(v)}else if(k=='cadangan')o.subs=v.split(',').map(s=>s.trim()).filter(Boolean)});
+ return o}).filter(o=>o.name)}
+async function imp(){
+ const gid=$('#tg').value||null,rows=parse($('#raw').value).map(o=>({event_id:ev.id,group_id:gid,name:o.name,leader:o.leader||'',whatsapp:o.phone||'',leader_game_id:o.gid||'',players:o.players,substitutes:o.subs}));
+ if(!rows.length)return alert('Format tidak terbaca. Pastikan ada baris "Nama Tim :".');
+ const {error}=await db.from('teams').insert(rows);if(error)return alert(error.message);
+ $('#raw').value='';alert(rows.length+' tim masuk ke '+G.find(g=>g.id==gid)?.name);load(ev.id)}
+async function mv(id,g){await db.from('teams').update({group_id:g||null}).eq('id',id)}
+async function del(t,id){if(confirm('Hapus?')){await db.from(t).delete().eq('id',id);load(ev.id)}}
+async function addR(){
+ const ids=[...document.querySelectorAll('.rg:checked')].map(x=>x.value);if(!ids.length)return alert('Pilih grup yang bertemu.');
+ const n=(R.at(-1)?.round_no||0)+1;
+ await db.from('rounds').insert({event_id:ev.id,round_no:n,title:$('#rt').value.trim()||'Babak '+n,group_ids:ids});$('#rt').value='';load(ev.id)}
+function copyLink(){const u=new URL('index.html?e='+ev.id,location.href).href;navigator.clipboard.writeText(u);$('#cp').textContent='Tersalin: '+u}
+</script></body></html>

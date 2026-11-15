@@ -1,0 +1,20 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arthessmd Bracket</title><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body><div class="wrap"><header class="hero"><img class="logo" src="logo.png" alt="Arthessmd"><div id="tr"></div><h1>Arthessmd Bracket</h1><p class="mut">Pilih yang ingin Anda lakukan.</p>
+<div class="row" style="justify-content:center"><a class="btn gold" href="setup.html">Buat bracket baru</a></div></header>
+<h2>Bracket sebelumnya</h2><div id="l"><p class="mut">Memuat...</p></div></div>
+<script src="config.js"></script>
+<script>
+$('#tr').innerHTML=TROPHY;
+const link=id=>new URL('bracket.html?e='+id,location.href).href;
+async function load(){const {data,error}=await db.from('events').select('*').order('created_at',{ascending:false});
+ if(error){$('#l').innerHTML='<p class="mut">Gagal memuat: '+esc(error.message)+'</p>';return}
+ $('#l').innerHTML=data.map(e=>`<div class="panel"><div style="font-size:1.3rem;font-weight:700;font-style:italic">${esc(e.title)}</div>
+  <p class="mut" style="margin:2px 0">${esc(e.description)}</p>
+  <p style="margin:8px 0;word-break:break-all"><small class="mut">Link pemain:</small><br><a href="${link(e.id)}" target="_blank" style="color:var(--gold)">${link(e.id)}</a></p>
+  <div class="row"><button class="on" onclick="cp(this,'${link(e.id)}')">Salin link pemain</button><a class="btn" href="control.html?e=${e.id}">Kelola</a><a class="btn" href="bracket.html?e=${e.id}" target="_blank">Lihat</a><button onclick="del('${e.id}')">Hapus</button></div></div>`).join('')||'<p class="mut">Belum ada bracket. Klik "Buat bracket baru".</p>'}
+function cp(b,u){navigator.clipboard.writeText(u);b.textContent='Link tersalin'}
+async function del(id){if(confirm('Hapus bracket ini beserta semua timnya?')){await db.from('events').delete().eq('id',id);load()}}
+load();
+</script></body></html>
