@@ -1,0 +1,260 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kelola | Arthes</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body>
+<header class="top"><img class="lg" src="logo-white.png" alt="Arthes"><span class="sp"></span><a class="tl" href="index.html">Semua bracket</a><a class="tl" id="pv" target="_blank" rel="noopener">Halaman pemain</a></header>
+<div class="band"></div>
+<div class="app" id="app">
+  <aside class="side"><button class="chev" id="col" title="Sembunyikan menu"></button><nav id="nav"></nav></aside>
+  <main>
+    <h1 class="tt"><span id="t">Memuat...</span><button class="share" id="sh" title="Salin link pemain" hidden></button></h1><div class="ul"></div>
+    <div id="err"></div><div id="info"></div><div id="champ"></div><div id="pane"></div>
+  </main>
+</div>
+<script src="config.js"></script>
+<script>
+const id = new URLSearchParams(location.search).get('e');
+if (!id) location.href = 'index.html';
+let ev, S, H, tab = 'bracket', busy = false, stamp = 0, warned = false;
+const link = evLink(id);
+$('#pv').href = link; $('#col').innerHTML = IC.chev; $('#sh').innerHTML = IC.share;
+$('#col').onclick = () => $('#app').classList.toggle('col');
+$('#sh').onclick = () => { navigator.clipboard?.writeText(link); toast('Link pemain tersalin'); };
+const snap = s => ({ v: 2, seeds: [...s.seeds], res: clone(s.res) });
+const lostOf = (before, after, except = []) => Object.keys(before.keep).filter(k => !(k in after.keep) && !except.includes(k)).length;
+
+/* ---------- muat data ---------- */
+async function load() {
+  const [er, tr, hr] = await Promise.all([
+    db.from('events').select('*').eq('id', id).maybeSingle(),
+    db.from('teams').select('id,name,leader,whatsapp,created_at').eq('event_id', id).order('created_at').order('id'),
+    db.from('bracket_history').select('data').eq('event_id', id).maybeSingle()]);
+  if (er.error || tr.error) { $('#err').innerHTML = `<div class="err">${esc(dbError(er.error || tr.error))}</div>`; return; }
+  if (!er.data) { $('#t').textContent = 'Bracket tidak ditemukan'; return; }
+  $('#err').innerHTML = '';
+  ev = er.data; T = tr.data || []; S = fix(ev.bracket, T); C = calc(S, T);
+  H = hr.data?.data;
+  if (!H || !Array.isArray(H.e) || !H.e.length) H = { i: 0, e: [{ ts: Date.now(), msg: 'Awal', s: snap(S) }] };
+  H.i = Math.min(Math.max(H.i | 0, 0), H.e.length - 1);
+  stamp = Date.parse(ev.updated_at || 0) || 0;
+  draw(); setLive(true);
+}
+
+/* ---------- simpan ke database (selalu cek hasilnya) ---------- */
+async function write(next, h) {
+  busy = true;
+  const iso = new Date().toISOString();
+  const r = await db.from('events').update({ bracket: next, updated_at: iso }).eq('id', id).select('id');
+  if (r.error || !r.data?.length) {
+    busy = false; setLive(false);
+    toast('GAGAL menyimpan: ' + (r.error ? dbError(r.error) : 'tidak ada baris yang berubah (cek kebijakan RLS di Supabase)'), true);
+    return false;
+  }
+  stamp = Date.parse(iso);
+  if (h) {
+    const r2 = await db.from('bracket_history').upsert({ event_id: id, data: h });
+    if (r2.error && !warned) { warned = true; toast('Bracket tersimpan, tapi riwayat tidak masuk database: ' + dbError(r2.error), true); }
+  }
+  busy = false; setLive(true); return true;
+}
+/* perubahan bracket yang bisa di-undo */
+async function commit(msg, fn, o = {}) {
+  const next = snap(S); fn(next);
+  const Cn = calc(next, T); next.res = Cn.keep;
+  const lost = lostOf(C, Cn, o.except || []);
+  if (lost && o.ask !== false && !confirm(`Perubahan ini akan menghapus ${lost} hasil pertandingan berikutnya. Lanjutkan?`)) return false;
+  const h = clone(H); h.e = h.e.slice(0, h.i + 1); h.e.push({ ts: Date.now(), msg, s: snap(next) }); h.i = h.e.length - 1;
+  while (h.e.length > 30) { h.e.shift(); h.i--; }
+  if (!await write(next, h)) return false;
+  S = next; H = h; draw(); toast('Tersimpan: ' + msg); return true;
+}
+async function jump(d) {
+  const j = H.i + d; if (j < 0 || j >= H.e.length) return;
+  const s = fix({ v: 2, ...H.e[j].s }, T), h = { i: j, e: H.e };
+  if (!await write(s, h)) return;
+  S = s; H = h; draw(); toast((d < 0 ? 'Undo: ' : 'Redo: ') + H.e[d < 0 ? j + (-d) : j].msg.slice(0, 60));
+}
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || dlgOpen() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k == 'z' && !e.shiftKey) { e.preventDefault(); jump(-1); } else if (k == 'y' || (k == 'z' && e.shiftKey)) { e.preventDefault(); jump(1); }
+});
+
+/* ---------- tampilan ---------- */
+const TABS = () => [['bracket', 'Bracket'], ['peserta', `Peserta <span class="cnt">(${T.length})</span>`], ['riwayat', `Riwayat <span class="cnt">(${H.e.length - 1})</span>`]];
+function draw() {
+  C = calc(S, T);
+  document.title = 'Kelola: ' + ev.title + ' | Arthes';
+  $('#t').textContent = ev.title; $('#sh').hidden = false;
+  $('#info').innerHTML = infoHTML(ev, T.length);
+  $('#champ').innerHTML = champHTML(C);
+  $('#nav').innerHTML = TABS().map(([k, n]) => `<a href="#${k}" class="${tab == k ? 'on' : ''}">${n}</a>`).join('') +
+    `<hr><a href="#pengaturan" class="${tab == 'pengaturan' ? 'on' : ''}">Pengaturan</a><a href="${link}" target="_blank" rel="noopener">Halaman pemain &#8599;</a>`;
+  const p = $('#pane');
+  if (tab == 'peserta') p.innerHTML = pesertaHTML();
+  else if (tab == 'riwayat') p.innerHTML = riwayatHTML();
+  else if (tab == 'pengaturan') p.innerHTML = settingsHTML();
+  else {
+    const un = H.i > 0, re = H.i < H.e.length - 1;
+    p.innerHTML = `<div class="lock"><p>${IC.lock}<span>Bagikan link ini ke pemain. Halaman pemain ikut berubah otomatis setiap skor disimpan.</span></p>
+      <div class="lr"><input readonly value="${esc(link)}" onclick="this.select()"><button class="pill sm" data-copy="${esc(link)}">Salin link</button></div></div>
+      ${toolsHTML(`<button class="${un ? '' : 'un'}" title="Undo (Ctrl+Z)" onclick="jump(-1)">${IC.undo} Undo</button><button class="${re ? '' : 'un'}" title="Redo (Ctrl+Y)" onclick="jump(1)">${IC.redo} Redo</button>`)}
+      <div class="bwrap" id="bwrap">${bracketHTML(C, { admin: true })}</div>
+      <p class="hint">Klik sebuah pertandingan untuk mengisi atau mengedit skor. Klik nama tim di babak yang belum siap untuk melihat nomor perwakilannya.</p>`;
+    wireHover($('#bwrap'));
+  }
+}
+function pesertaHTML() {
+  const rows = S.seeds.map(i => T.find(t => t.id == i)).filter(Boolean).map((t, k, a) => `<div class="pr"><i class="sd">${k + 1}</i>
+    <div class="who"><b>${esc(t.name)}</b><small>${esc(t.leader || 'Perwakilan belum diisi')}</small></div><span class="ph">${esc(t.whatsapp || '-')}</span>
+    <div class="act"><button class="btn sm" title="Naikkan seed" onclick="moveSeed('${t.id}',-1)" ${k == 0 ? 'disabled' : ''}>&uarr;</button><button class="btn sm" title="Turunkan seed" onclick="moveSeed('${t.id}',1)" ${k == a.length - 1 ? 'disabled' : ''}>&darr;</button>
+    <button class="btn sm" onclick="editTeam('${t.id}')">Edit</button><button class="btn sm red" onclick="delTeam('${t.id}')">Hapus</button></div></div>`).join('');
+  return `<div class="card"><h2>Tambah tim</h2><p class="mut">Tempel banyak tim sekaligus. Satu tim per baris, format: <b>nama tim | nomor perwakilan</b> (nomor boleh kosong).</p>
+    <textarea id="add" placeholder="Mie Ayam | 081234567890&#10;Aether Fanguard | 085777788889&#10;Tim Tanpa Nomor |"></textarea>
+    <div class="row"><button class="btn or" onclick="addTeams()">Tambah ke bracket</button><button class="btn ghost" onclick="shuffle()">Acak seed</button></div></div>
+    <div class="plist">${rows || '<p class="mut">Belum ada tim.</p>'}</div>`;
+}
+function riwayatHTML() {
+  const un = H.i > 0, re = H.i < H.e.length - 1;
+  return `<div class="row" style="margin-top:0"><button class="btn" ${un ? '' : 'disabled'} onclick="jump(-1)">${IC.undo} Undo</button><button class="btn" ${re ? '' : 'disabled'} onclick="jump(1)">${IC.redo} Redo</button></div>
+  <div class="hl-list">${H.e.map((x, j) => ({ x, j })).reverse().map(({ x, j }) => `<div class="hi${j == H.i ? ' cur' : ''}"><time>${fmtTime(x.ts)}</time><span class="m">${esc(x.msg)}</span>${j == H.i ? '<span class="tag">Sekarang</span>' : `<button class="btn sm" onclick="jump(${j - H.i})">${j < H.i ? 'Kembali ke sini' : 'Maju ke sini'}</button>`}</div>`).join('')}</div>`;
+}
+function settingsHTML() {
+  return `<div class="card"><h2>Info turnamen</h2><p class="mut">Ditampilkan di kartu info pada halaman pemain.</p>
+    <div class="lbl" style="margin-top:0">Judul</div><input id="f-t" value="${esc(ev.title)}">
+    <div class="grid2"><div><div class="lbl">Game</div><input id="f-g" value="${esc(ev.game || '')}" placeholder="Mobile Legends: Bang Bang"></div>
+    <div><div class="lbl">Penyelenggara</div><input id="f-o" value="${esc(ev.organizer || '')}" placeholder="arthess"></div></div>
+    <div class="lbl">Waktu mulai</div><input id="f-s" value="${esc(ev.start_time || '')}" placeholder="19 November 2026, 21:00 WITA">
+    <div class="row"><button class="btn or" onclick="saveInfo()">Simpan</button></div></div>
+    <div class="card"><h2>Tindakan lain</h2><p class="mut">Reset hasil masih bisa di-undo. Hapus turnamen tidak bisa dibatalkan.</p>
+    <div class="row"><button class="btn ghost" onclick="resetAll()">Reset semua hasil</button><button class="btn red" onclick="delEvent()">Hapus turnamen</button></div></div>`;
+}
+function route() { const h = location.hash.slice(1); tab = ['bracket', 'peserta', 'riwayat', 'pengaturan'].includes(h) ? h : 'bracket'; if (ev) draw(); }
+addEventListener('hashchange', route); route();
+
+/* ---------- klik di bracket ---------- */
+document.addEventListener('click', e => {
+  if (e.target.closest('dialog')) return;
+  const m = e.target.closest('[data-m]'); if (m) return openMatch(m.dataset.m);
+  const t = e.target.closest('[data-t]'); if (t && t.dataset.t) showTeam(t.dataset.t);
+});
+
+/* ---------- dialog skor ---------- */
+function openMatch(key) {
+  const m = C.rounds.flat().find(x => x.key == key); if (!m || !m.ready) return;
+  const tt = [C.tmap[m.a], C.tmap[m.b]];
+  const st = { s: [m.sa, m.sb], w: m.w == m.a ? 0 : m.w == m.b ? 1 : null, man: false };
+  const mrow = (t, k) => `<div class="mrow" id="mr${k}"><i class="sd">${C.seedOf[t.id]}</i>
+    <div class="mn"><b>${esc(t.name)}</b><small>${esc(t.leader || 'Perwakilan')}${t.whatsapp ? ' &middot; ' + esc(t.whatsapp) : ''}${hasNum(t.whatsapp) ? ` &middot; <a target="_blank" rel="noopener" href="https://wa.me/${waNum(t.whatsapp)}">WA</a>` : ''}</small></div>
+    <div class="step"><button type="button" data-st="${k},-1">&minus;</button><input id="sc${k}" type="number" min="0" inputmode="numeric" value="${st.s[k] ?? ''}"><button type="button" data-st="${k},1">+</button></div>
+    <button type="button" class="wbtn" data-w="${k}">Menang</button></div>`;
+  const d = dlg();
+  d.innerHTML = `<div class="dh"><h3>Match ${m.num}</h3><span class="bd">${roundName(m.r, C.R)}</span></div>
+    <div class="db">${mrow(tt[0], 0)}${mrow(tt[1], 1)}<p class="hint" id="mh"></p></div>
+    <div class="df">${C.keep[key] ? '<button class="btn red" data-clr>Hapus hasil</button>' : ''}<span class="sp"></span><button class="btn" data-close>Batal</button><button class="btn or" data-save>Simpan</button></div>`;
+  const sync = () => [0, 1].forEach(k => { const v = $('#sc' + k).value; st.s[k] = v === '' ? null : Math.max(0, parseInt(v, 10) || 0); });
+  const auto = () => { const [a, b] = st.s; if (a != null && b != null && a !== b) { st.w = a > b ? 0 : 1; st.man = false; } else if (!st.man) st.w = null; };
+  const paint = () => {
+    [0, 1].forEach(k => $('#mr' + k).classList.toggle('w', st.w === k));
+    $('#mh').textContent = st.w == null ? 'Isi skor, atau tekan "Menang" kalau skor seri / WO.' : 'Pemenang: ' + tt[st.w].name;
+  };
+  paint();
+  d.oninput = e => { if (e.target.id?.startsWith('sc')) { sync(); auto(); paint(); } };
+  d.onclick = e => {
+    const b = e.target.closest('[data-st]');
+    if (b) {
+      const [k, dl] = b.dataset.st.split(',').map(Number); sync();
+      $('#sc' + k).value = Math.max(0, (st.s[k] ?? 0) + dl);
+      if (st.s[1 - k] == null) $('#sc' + (1 - k)).value = 0;
+      sync(); auto(); paint(); return;
+    }
+    const w = e.target.closest('[data-w]'); if (w) { const k = +w.dataset.w; st.w = st.w === k ? null : k; st.man = st.w != null; paint(); return; }
+    if (e.target.closest('[data-save]')) return save();
+    if (e.target.closest('[data-clr]')) { d.close(); return commit(`Match ${m.num}: hasil dihapus`, n => { delete n.res[key]; }, { except: [key] }); }
+  };
+  async function save() {
+    sync(); let [sa, sb] = st.s;
+    if ((sa == null) != (sb == null)) { if (sa == null) sa = 0; else sb = 0; }
+    if (st.w == null) return toast(sa != null && sa === sb ? 'Skor seri: tekan tombol Menang untuk memilih pemenang' : 'Isi skor atau pilih pemenang dulu', true);
+    const w = st.w == 0 ? m.a : m.b;
+    d.close();
+    await commit(`Match ${m.num}: ${tt[0].name} ${sa ?? '-'} : ${sb ?? '-'} ${tt[1].name}`, n => { n.res[key] = { p: [m.a, m.b], s: [sa, sb], w }; }, { except: [key] });
+  }
+  d.showModal();
+}
+
+/* ---------- peserta ---------- */
+async function addTeams() {
+  let list = parseTeams($('#add').value); if (!list.length) return toast('Belum ada tim yang terbaca', true);
+  const have = new Set(T.map(t => t.name.toLowerCase()));
+  const dup = list.filter(o => have.has(o.name.toLowerCase())).length; list = list.filter(o => !have.has(o.name.toLowerCase()));
+  if (!list.length) return toast('Semua nama tim sudah ada di bracket', true);
+  const rows = teamRows(list, id, Math.max(Date.now(), ...T.map(t => Date.parse(t.created_at) + 1)));
+  const next = snap(S); next.seeds.push(...rows.map(r => r.id));
+  const Cn = calc(next, [...T, ...rows]), lost = lostOf(C, Cn);
+  if (lost && !confirm(`Menambah ${rows.length} tim mengubah susunan bracket dan menghapus ${lost} hasil pertandingan. Lanjutkan?`)) return;
+  const r = await db.from('teams').insert(rows); if (r.error) return toast('Gagal menambah tim: ' + dbError(r.error), true);
+  const add = rows.map(({ id, name, leader, whatsapp, created_at }) => ({ id, name, leader, whatsapp, created_at }));
+  next.res = Cn.keep;
+  if (await write(next, null)) { T = [...T, ...add]; S = next; draw(); toast(`${rows.length} tim ditambahkan` + (dup ? `, ${dup} dilewati karena nama sudah ada` : '')); }
+}
+async function moveSeed(tid, dir) {
+  const t = T.find(x => x.id == tid), i = S.seeds.indexOf(tid), j = i + dir; if (!t || j < 0 || j >= S.seeds.length) return;
+  commit(`Seed ${t.name}: ${i + 1} ke ${j + 1}`, n => { [n.seeds[i], n.seeds[j]] = [n.seeds[j], n.seeds[i]]; });
+}
+function shuffle() {
+  if (!confirm('Acak urutan seed? Semua hasil pertandingan akan dihapus (masih bisa di-undo).')) return;
+  commit('Acak seed', n => { const a = n.seeds; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } n.res = {}; }, { ask: false });
+}
+function resetAll() { if (!confirm('Hapus semua hasil pertandingan? (masih bisa di-undo)')) return; commit('Reset semua hasil', n => { n.res = {}; }, { ask: false }); }
+function editTeam(tid) {
+  const t = T.find(x => x.id == tid); if (!t) return; const d = dlg();
+  d.innerHTML = `<div class="dh"><h3>Edit tim</h3></div><div class="db"><div class="lbl">Nama tim</div><input id="e-n" value="${esc(t.name)}">
+    <div class="lbl">Nomor perwakilan</div><input id="e-p" value="${esc(t.whatsapp || '')}" inputmode="tel" placeholder="081234567890">
+    <div class="lbl">Nama perwakilan (opsional)</div><input id="e-r" value="${esc(t.leader || '')}"></div>
+    <div class="df"><span class="sp"></span><button class="btn" data-close>Batal</button><button class="btn or" data-ok>Simpan</button></div>`;
+  d.oninput = null;
+  d.onclick = async e => {
+    if (!e.target.closest('[data-ok]')) return;
+    const name = $('#e-n').value.trim(); if (!name) return toast('Nama tim tidak boleh kosong', true);
+    if (T.some(x => x.id != tid && x.name.toLowerCase() == name.toLowerCase())) return toast('Nama tim itu sudah dipakai', true);
+    const row = { name, whatsapp: $('#e-p').value.trim(), leader: $('#e-r').value.trim() };
+    const r = await db.from('teams').update(row).eq('id', tid).select('id');
+    if (r.error || !r.data?.length) return toast('Gagal menyimpan tim: ' + (r.error ? dbError(r.error) : 'tidak ada baris berubah'), true);
+    Object.assign(t, row); d.close();
+    if (await write(S, null)) { draw(); toast('Tim diperbarui'); }
+  };
+  d.showModal();
+}
+async function delTeam(tid) {
+  const t = T.find(x => x.id == tid); if (!t) return;
+  const next = snap(S); next.seeds = next.seeds.filter(x => x != tid);
+  const Cn = calc(next, T.filter(x => x.id != tid)), lost = lostOf(C, Cn);
+  if (!confirm(`Hapus tim "${t.name}"?` + (lost ? ` ${lost} hasil pertandingan juga akan terhapus.` : '') + '\nPenghapusan tim tidak bisa di-undo.')) return;
+  const r = await db.from('teams').delete().eq('id', tid); if (r.error) return toast('Gagal menghapus: ' + dbError(r.error), true);
+  T = T.filter(x => x.id != tid); next.res = Cn.keep;
+  if (await write(next, null)) { S = next; draw(); toast('Tim dihapus'); }
+}
+
+/* ---------- pengaturan ---------- */
+async function saveInfo() {
+  const row = { title: $('#f-t').value.trim() || 'Bracket', game: $('#f-g').value.trim(), organizer: $('#f-o').value.trim(), start_time: $('#f-s').value.trim(), updated_at: new Date().toISOString() };
+  const r = await db.from('events').update(row).eq('id', id).select('id');
+  if (r.error || !r.data?.length) return toast('Gagal menyimpan: ' + (r.error ? dbError(r.error) : 'tidak ada baris berubah'), true);
+  Object.assign(ev, row); stamp = Date.parse(row.updated_at); draw(); toast('Info tersimpan');
+}
+async function delEvent() {
+  if (!confirm(`Hapus turnamen "${ev.title}" beserta semua timnya? Ini tidak bisa dibatalkan.`)) return;
+  const r = await db.from('events').delete().eq('id', id); if (r.error) return toast('Gagal menghapus: ' + dbError(r.error), true);
+  location.href = 'index.html';
+}
+
+/* ---------- sinkron kalau ada perangkat admin lain ---------- */
+setInterval(async () => {
+  if (document.hidden || busy || dlgOpen() || !ev) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  const { data } = await db.from('events').select('updated_at').eq('id', id).maybeSingle();
+  if (data && (Date.parse(data.updated_at || 0) || 0) !== stamp) load();
+}, 8000);
+load();
+</script></body></html>

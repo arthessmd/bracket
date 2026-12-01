@@ -1,0 +1,90 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bracket | Arthes</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body>
+<header class="top"><img class="lg" src="logo-white.png" alt="Arthes"></header>
+<div class="band"></div>
+<div class="app" id="app">
+  <aside class="side"><button class="chev" id="col" title="Sembunyikan menu"></button><nav id="nav"></nav></aside>
+  <main>
+    <h1 class="tt"><span id="t">Memuat...</span><button class="share" id="sh" title="Salin link" hidden></button></h1><div class="ul"></div>
+    <div id="err"></div><div id="info"></div><div id="champ"></div><div id="pane"></div>
+  </main>
+</div>
+<script src="config.js"></script>
+<script>
+const qid = new URLSearchParams(location.search).get('e');
+let ev = null, S = null, tab = 'bracket', last = '', q = '', timer, liveOn = false;
+$('#col').innerHTML = IC.chev;
+$('#sh').innerHTML = IC.share;
+$('#col').onclick = () => $('#app').classList.toggle('col');
+
+async function pick() {
+  const sel = db.from('events').select('id,title,description,game,organizer,start_time,bracket,updated_at');
+  return qid ? await sel.eq('id', qid).maybeSingle() : await sel.order('created_at', { ascending: false }).limit(1).maybeSingle();
+}
+async function refresh(force) {
+  if (document.hidden && !force) return;
+  const { data: e, error } = await pick();
+  if (error) { $('#err').innerHTML = `<div class="err">${esc(dbError(error))}</div>`; setLive(false); return; }
+  if (!e) { $('#t').textContent = 'Bracket tidak ditemukan'; $('#nav').innerHTML = ''; setLive(false); return; }
+  $('#err').innerHTML = '';
+  const sig = JSON.stringify([e.title, e.description, e.game, e.organizer, e.start_time, e.bracket, e.updated_at]);
+  if (sig == last && !force) { setLive(true); return; }
+  const r = await db.from('teams').select('id,name,leader,whatsapp,created_at').eq('event_id', e.id).order('created_at').order('id');
+  if (r.error) { $('#err').innerHTML = `<div class="err">${esc(dbError(r.error))}</div>`; setLive(false); return; }
+  last = sig; ev = e; T = r.data || [];
+  S = fix(ev.bracket, T); C = calc(S, T);
+  if (!liveOn) startLive(ev.id);
+  draw(); setLive(true);
+}
+function draw() {
+  document.title = ev.title + ' | Arthes';
+  $('#t').textContent = ev.title; $('#sh').hidden = false;
+  $('#info').innerHTML = infoHTML(ev, T.length);
+  $('#champ').innerHTML = champHTML(C);
+  $('#nav').innerHTML = [['bracket', 'Bracket'], ['peserta', `Peserta <span class="cnt">(${T.length})</span>`]]
+    .map(([k, n]) => `<a href="#${k}" class="${tab == k ? 'on' : ''}">${n}</a>`).join('');
+  if (tab == 'peserta') {
+    const keep = document.activeElement?.id == 'q';
+    $('#pane').innerHTML = `<input id="q" class="search" type="search" placeholder="Cari nama tim atau perwakilan" value="${esc(q)}"><div class="plist" id="pl"></div>`;
+    $('#q').oninput = e => { q = e.target.value; plist(); };
+    if (keep) { $('#q').focus(); }
+    plist();
+  } else {
+    $('#pane').innerHTML = toolsHTML() + `<div class="bwrap" id="bwrap">${bracketHTML(C)}</div><p class="hint">Klik nama tim untuk melihat nomor perwakilan.</p>`;
+    wireHover($('#bwrap'));
+  }
+}
+function plist() {
+  const s = q.trim().toLowerCase();
+  const rows = S.seeds.map(id => T.find(t => t.id == id)).filter(t => t && (t.name + ' ' + (t.leader || '')).toLowerCase().includes(s));
+  $('#pl').innerHTML = rows.map(t => `<div class="pr click" data-t="${t.id}"><i class="sd">${C.seedOf[t.id]}</i>
+    <div class="who"><b>${esc(t.name)}</b>${t.leader ? `<small>${esc(t.leader)}</small>` : ''}</div>
+    <span class="ph">${esc(t.whatsapp || '')}</span></div>`).join('') || '<p class="mut">Tidak ada tim yang cocok.</p>';
+}
+function route() { tab = location.hash == '#peserta' ? 'peserta' : 'bracket'; if (ev) draw(); }
+addEventListener('hashchange', route); route();
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-t]'); if (t && t.dataset.t) showTeam(t.dataset.t);
+});
+$('#sh').onclick = async () => {
+  const u = evLink(ev.id);
+  if (navigator.share) { try { await navigator.share({ title: ev.title, url: u }); return; } catch (_) { } }
+  navigator.clipboard?.writeText(u); toast('Link tersalin');
+};
+
+/* ---------- auto refresh: realtime + polling cadangan ---------- */
+function startLive(id) {
+  liveOn = true;
+  try {
+    db.channel('ev-' + id).on('postgres_changes', { event: '*', schema: 'public', table: 'events', filter: 'id=eq.' + id }, () => { clearTimeout(timer); timer = setTimeout(() => refresh(), 200); }).subscribe();
+  } catch (_) { }
+  setInterval(() => refresh(), 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  addEventListener('online', () => refresh());
+  addEventListener('focus', () => refresh());
+}
+refresh(true);
+</script></body></html>

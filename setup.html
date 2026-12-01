@@ -1,0 +1,49 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buat bracket | Arthes</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body>
+<header class="top"><img class="lg" src="logo-white.png" alt="Arthes"><span class="sp"></span><a class="tl" href="index.html">Semua bracket</a></header>
+<div class="band"></div>
+<div class="wrap">
+  <h1 class="tt">Buat bracket baru</h1><div class="ul"></div>
+  <div id="err"></div>
+  <div class="card" style="max-width:none">
+    <h2>Info turnamen</h2>
+    <div class="lbl">Judul</div><input id="t" placeholder="Fast Tour By Arthes">
+    <div class="grid2"><div><div class="lbl">Game</div><input id="g" placeholder="Mobile Legends: Bang Bang"></div>
+    <div><div class="lbl">Penyelenggara</div><input id="o" placeholder="arthess"></div></div>
+    <div class="lbl">Waktu mulai</div><input id="s" placeholder="19 November 2026, 21:00 WITA">
+  </div>
+  <div class="card" style="max-width:none">
+    <h2>Daftar tim</h2>
+    <p class="mut">Tempel semua tim sekaligus. Satu tim per baris, format <b>nama tim | nomor perwakilan</b>. Nomor boleh dikosongkan. Urutan baris = urutan seed.</p>
+    <textarea id="a" style="min-height:220px" placeholder="Mie Ayam | 081234567890&#10;Ayamm Jagoo | 085211112222&#10;Tim Aether |&#10;Smekar First Impact | 081399998888"></textarea>
+    <div class="pv" id="pv" hidden></div>
+    <p class="hint" id="cnt">Belum ada tim terbaca.</p>
+  </div>
+  <div class="row"><button class="pill" id="go">Buat bracket</button></div>
+</div>
+<script src="config.js"></script>
+<script>
+const $a = $('#a');
+function prev() {
+  const l = parseTeams($a.value);
+  $('#cnt').textContent = l.length ? `${l.length} tim terbaca. Bracket akan dibuat otomatis.` : 'Belum ada tim terbaca.';
+  $('#pv').hidden = !l.length;
+  $('#pv').innerHTML = l.length ? '<table><tr><th>#</th><th>Tim</th><th>Nomor</th><th>Perwakilan</th></tr>' + l.map((o, i) => `<tr><td>${i + 1}</td><td>${esc(o.name)}</td><td>${esc(o.phone) || '<span class="mut">-</span>'}</td><td>${esc(o.rep) || '<span class="mut">-</span>'}</td></tr>`).join('') + '</table>' : '';
+}
+$a.addEventListener('input', prev);
+$('#go').onclick = async () => {
+  const list = parseTeams($a.value), btn = $('#go');
+  if (list.length && list.length < 2 && !confirm('Baru 1 tim. Tetap buat bracket?')) return;
+  btn.disabled = true; btn.textContent = 'Membuat...';
+  const eid = uid(), now = Date.now(), rows = teamRows(list, eid, now);
+  const bracket = { v: 2, seeds: rows.map(r => r.id), res: {} };
+  const fail = (e) => { $('#err').innerHTML = `<div class="err">${esc(dbError(e))}</div>`; btn.disabled = false; btn.textContent = 'Buat bracket'; scrollTo(0, 0); };
+  let r = await db.from('events').insert({ id: eid, title: $('#t').value.trim() || 'Bracket', description: '', game: $('#g').value.trim(), organizer: $('#o').value.trim(), start_time: $('#s').value.trim(), bracket, updated_at: new Date(now).toISOString() });
+  if (r.error) return fail(r.error);
+  if (rows.length) { r = await db.from('teams').insert(rows); if (r.error) { await db.from('events').delete().eq('id', eid); return fail(r.error); } }
+  await db.from('bracket_history').upsert({ event_id: eid, data: { i: 0, e: [{ ts: now, msg: 'Bracket dibuat', s: bracket }] } });
+  location.href = 'control.html?e=' + eid;
+};
+</script></body></html>

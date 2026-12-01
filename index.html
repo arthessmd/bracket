@@ -1,0 +1,29 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arthes Bracket</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script></head>
+<body>
+<header class="top"><img class="lg" src="logo-white.png" alt="Arthes"></header>
+<div class="band"></div>
+<div class="wrap">
+  <h1 class="tt">Bracket turnamen</h1><div class="ul"></div>
+  <div class="row" style="margin-top:0"><a class="pill" href="setup.html">Buat bracket baru</a></div>
+  <div id="err"></div>
+  <div id="l" style="margin-top:22px"><p class="mut">Memuat...</p></div>
+</div>
+<script src="config.js"></script>
+<script>
+async function load() {
+  const { data, error } = await db.from('events').select('id,title,game,organizer,start_time,created_at').order('created_at', { ascending: false });
+  if (error) { $('#l').innerHTML = ''; $('#err').innerHTML = `<div class="err">${esc(dbError(error))}</div>`; return; }
+  $('#l').innerHTML = data.map(e => `<div class="ev"><h3>${esc(e.title)}</h3>
+    <p>${[e.game, e.start_time].filter(Boolean).map(esc).join(' &middot; ') || 'Single Elimination'}</p>
+    <a class="lnk" href="${evLink(e.id)}" target="_blank" rel="noopener">${evLink(e.id)}</a>
+    <div class="row"><button class="btn or sm" data-copy="${evLink(e.id)}">Salin link pemain</button><a class="btn sm" href="control.html?e=${e.id}">Kelola</a><a class="btn sm" href="bracket.html?e=${e.id}" target="_blank" rel="noopener">Lihat</a><button class="btn sm red" onclick="del('${e.id}')">Hapus</button></div></div>`).join('')
+    || '<p class="mut">Belum ada bracket. Klik "Buat bracket baru".</p>';
+}
+async function del(id) {
+  if (!confirm('Hapus bracket ini beserta semua timnya?')) return;
+  const r = await db.from('events').delete().eq('id', id); if (r.error) return toast(dbError(r.error), true); load();
+}
+load();
+</script></body></html>
